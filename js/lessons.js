@@ -30,7 +30,7 @@ export const LESSONS = [
     { type: 'info', text: 'Prazna nota traja dve dobi. To je polovinka. Drži jo in štej ena, dva.', notes: 'G2 G2' },
     { type: 'info', text: 'Nota z zastavico je hitra. V eno dobo gresta dve. To je osminka.', notes: 'G/ G/ G/ G/ G2' },
     { type: 'song', id: 'jagenjcek' } ] },
-  { id: 'l7', icon: '🐸', title: 'Marko skače', sub: 'pet tonov skupaj', steps: [
+  { id: 'l7', icon: '🐸', title: 'Marko skače', sub: 'poskočna ljudska', steps: [
     { type: 'read', targets: [E, G, F, D, C], text: 'Za ogrevanje preberi note.' },
     { type: 'song', id: 'marko-skace' } ] },
   { id: 'l8', icon: '🦉', title: 'Nova nota A', sub: 'Čuk se je oženil', steps: [
