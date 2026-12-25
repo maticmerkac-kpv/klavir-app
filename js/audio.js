@@ -1,0 +1,114 @@
+import { freq } from './music.js';
+import { NoteTracker } from './pitch.js';
+
+let ctx, master, mic = null, muteUntil = 0;
+export const tracker = new NoteTracker();
+
+// Safari: brez tega stikalo za tišino utiša tudi klavir.
+function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* starejši Safari */ } }
+
+export function audio() {
+  if (!ctx) {
+    session('playback');
+    ctx = new AudioContext({ latencyHint: 'interactive' });
+    master = ctx.createDynamicsCompressor();
+    master.connect(ctx.destination);
+  }
+  if (ctx.state !== 'running') ctx.resume().catch(() => {}); // na iPadu tudi »interrupted«
+  return ctx;
+}
+
+// Dokler aplikacija sama igra ali govori, mikrofona ne upoštevamo.
+export function muteMic(ms) { muteUntil = Math.max(muteUntil, performance.now() + ms); }
+
+export function playTone(midi, seconds = 0.8) {
+  const c = audio(), t = c.currentTime, f = freq(midi), out = c.createGain();
+  out.gain.setValueAtTime(0, t);
+  out.gain.linearRampToValueAtTime(0.35, t + 0.006);
+  out.gain.exponentialRampToValueAtTime(0.12, t + 0.25);
+  out.gain.exponentialRampToValueAtTime(0.0008, t + seconds + 0.35);
+  out.connect(master);
+  [1, 0.45, 0.22, 0.12, 0.06].forEach((amp, i) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = f * (i + 1) * (1 + 0.0002 * i * i);
+    g.gain.setValueAtTime(amp, t);
+    g.gain.exponentialRampToValueAtTime(amp * 0.05, t + (seconds + 0.4) / (1 + i * 0.7));
+    o.connect(g).connect(out);
+    o.start(t); o.stop(t + seconds + 0.45);
+  });
+  muteMic(seconds * 1000 + 450);
+}
+
+export function click(accent) {
+  const c = audio(), t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+  o.frequency.value = accent ? 2100 : 1600;
+  g.gain.setValueAtTime(0.25, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  o.connect(g).connect(master); o.start(t); o.stop(t + 0.06);
+  muteMic(90);
+}
+
+// Vrne približno trajanje govora v ms (0, če naprava ne zna slovensko).
+export function speak(text) {
+  const ms = text.length * 85 + 700;
+  if (window.Android?.speak) { muteMic(ms); window.Android.speak(text); return ms; }
+  if (!window.speechSynthesis) return 0;
+  const voices = speechSynthesis.getVoices();
+  if (voices.length && !voices.some(v => /^sl/i.test(v.lang))) return 0;
+  muteMic(ms);
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'sl-SI'; u.rate = 0.9;
+  speechSynthesis.speak(u);
+  return ms;
+}
+export function stopSpeaking() {
+  if (window.Android?.stopSpeaking) window.Android.stopSpeaking();
+  else window.speechSynthesis?.cancel();
+  muteUntil = performance.now() + 250;
+}
+
+export const micOn = () => !!mic;
+let wanted = null, pending = null;
+export async function startMic(onNote) {
+  wanted = onNote;
+  if (mic) { mic.onNote = onNote; return true; }
+  pending ??= openMic().finally(() => { pending = null; });
+  return pending;
+}
+async function openMic() {
+  const c = audio();
+  session('play-and-record');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { console.warn('Mikrofon ni na voljo:', e.name); session('playback'); return false; }
+  if (!wanted) { stream.getTracks().forEach(t => t.stop()); session('playback'); return false; } // otrok je medtem že odšel
+  const src = c.createMediaStreamSource(stream), an = c.createAnalyser();
+  an.fftSize = 2048;
+  src.connect(an);
+  mic = { stream, src, onNote: wanted };
+  const buf = new Float32Array(an.fftSize);
+  const loop = () => {
+    if (!mic) return;
+    const now = performance.now();
+    if (now < muteUntil) tracker.reset();
+    else {
+      an.getFloatTimeDomainData(buf);
+      const midi = tracker.process(buf, c.sampleRate, now);
+      if (midi !== null) mic.onNote(midi);
+    }
+    mic.raf = requestAnimationFrame(loop);
+  };
+  loop();
+  return true;
+}
+export function stopMic() {
+  wanted = null;
+  if (!mic) return;
+  cancelAnimationFrame(mic.raf);
+  mic.src.disconnect();
+  mic.stream.getTracks().forEach(t => t.stop());
+  mic = null; tracker.reset(); session('playback');
+}
