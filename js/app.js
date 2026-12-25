@@ -5,7 +5,7 @@ import { EXERCISES, GROUPS } from './exercises.js';
 import { buildSong, noteName } from './music.js';
 import { Player } from './player.js';
 import { Lesson } from './lesson.js';
-import { audio, startMic, stopMic, tracker } from './audio.js';
+import { audio, startMic, stopMic, micInfo, tracker } from './audio.js';
 import { store, save } from './store.js';
 
 const root = document.getElementById('app');
@@ -92,7 +92,7 @@ function editor(def) {
 function settings() {
   const st = store.settings;
   const toggle = (key, label) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: st[key], onchange: e => { st[key] = e.target.checked; save(); } }), label);
-  const heard = h('div', { class: 'heard' }, '–'), meter = h('i');
+  const heard = h('div', { class: 'heard' }, '–'), meter = h('i'), info = h('p', { class: 'help' });
   let raf;
   const v = { el: h('section', { class: 'form' },
     h('header', { class: 'bar' }, h('button', { class: 'icon', 'aria-label': 'Nazaj', onclick: goHome }, '‹'), h('h1', {}, 'Nastavitve')),
@@ -100,9 +100,9 @@ function settings() {
       h('h2', {}, 'Mikrofon'),
       h('div', { class: 'mictest' }, h('button', { class: 'btn primary', onclick: async () => {
         heard.textContent = (await startMic(m => { heard.textContent = noteName(m); })) ? '🎤' : 'Ni dovoljenja';
-        const loop = () => { meter.style.width = `${Math.min(100, tracker.level * 500)}%`; raf = requestAnimationFrame(loop); };
+        const loop = () => { meter.style.width = `${Math.min(100, tracker.level * 500)}%`; info.textContent = micInfo(); raf = requestAnimationFrame(loop); };
         cancelAnimationFrame(raf); loop();
-      } }, 'Preizkusi'), heard, h('div', { class: 'meter' }, meter)),
+      } }, 'Preizkusi'), heard, h('div', { class: 'meter' }, meter)), info,
       h('label', {}, 'Občutljivost', h('input', { type: 'range', min: 1, max: 5, value: st.sensitivity, oninput: e => { st.sensitivity = +e.target.value; save(); applySettings(); } })),
       toggle('strictOctave', 'Zahtevaj pravo oktavo'),
       h('h2', {}, 'Prikaz'),

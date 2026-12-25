@@ -9,7 +9,7 @@ function session(type) { try { if (navigator.audioSession) navigator.audioSessio
 
 export function audio() {
   if (!ctx) {
-    session('playback');
+    if (!wanted) session('playback');
     ctx = new AudioContext({ latencyHint: 'interactive' });
     master = ctx.createDynamicsCompressor();
     master.connect(ctx.destination);
@@ -69,33 +69,44 @@ export function stopSpeaking() {
 }
 
 export const micOn = () => !!mic;
-let wanted = null, pending = null;
+let wanted = null, pending = null, fixes = 0, lastError = '';
+// Kratek opis stanja za Nastavitve: na iPadu drugače ni videti, kje se zatakne.
+export function micInfo() {
+  if (!mic) return lastError ? `Mikrofon se ni odprl (${lastError}).` : '';
+  const state = ctx?.state === 'running' ? (mic.silent ? 'povezan, a iz njega ni zvoka' : 'posluša') : `zvok je ustavljen (${ctx?.state})`;
+  return `Mikrofon: ${state} · ${ctx?.sampleRate} Hz${fixes ? ` · ponovni vklopi: ${fixes}` : ''}`;
+}
 export async function startMic(onNote) {
   wanted = onNote;
   if (mic) { mic.onNote = onNote; return true; }
+  fixes = 0;
   pending ??= openMic().finally(() => { pending = null; });
   return pending;
 }
 async function openMic() {
-  const c = audio();
+  audio();
+  // Način ostane tak do konca: preklapljanje nazaj na »playback« na iPadu prekine zvok.
   session('play-and-record');
   let stream;
+  lastError = '';
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) { console.warn('Mikrofon ni na voljo:', e.name); session('playback'); return false; }
-  if (!wanted) { stream.getTracks().forEach(t => t.stop()); session('playback'); return false; } // otrok je medtem že odšel
-  const src = c.createMediaStreamSource(stream), an = c.createAnalyser();
+  } catch (e) { lastError = e.name; console.warn('Mikrofon ni na voljo:', e.name); session('playback'); return false; }
+  if (!wanted) { stream.getTracks().forEach(t => t.stop()); return false; } // otrok je medtem že odšel
+  const c = audio(), src = c.createMediaStreamSource(stream), an = c.createAnalyser(), quiet = c.createGain();
   an.fftSize = 2048;
-  src.connect(an);
-  mic = { stream, src, onNote: wanted };
+  quiet.gain.value = 0; // Safari zanesljivo obdeluje le tisto, kar je povezano do izhoda
+  src.connect(an).connect(quiet).connect(c.destination);
+  mic = { stream, src, quiet, onNote: wanted, okAt: performance.now(), resumeAt: 0 };
   const buf = new Float32Array(an.fftSize);
   const loop = () => {
     if (!mic) return;
     const now = performance.now();
+    an.getFloatTimeDomainData(buf);
+    if (!healthy(c, buf, now)) { reopen(); return; }
     if (now < muteUntil) tracker.reset();
     else {
-      an.getFloatTimeDomainData(buf);
       const midi = tracker.process(buf, c.sampleRate, now);
       if (midi !== null) mic.onNote(midi);
     }
@@ -104,11 +115,30 @@ async function openMic() {
   loop();
   return true;
 }
+// Pravi mikrofon vedno malo šumi. Same ničle ali ustavljen zvok pomenijo, da ga je sistem prekinil.
+function healthy(c, buf, now) {
+  const running = c.state === 'running';
+  if (running && buf.some(x => x !== 0)) { mic.okAt = now; mic.silent = false; return true; }
+  if (!running && now - mic.resumeAt > 300) { mic.resumeAt = now; c.resume().catch(() => {}); }
+  if (document.hidden) mic.okAt = now;
+  mic.silent = now - mic.okAt > 1000;
+  return now - mic.okAt < 2500 || fixes >= 3;
+}
+function reopen() {
+  fixes++;
+  closeMic();
+  const old = ctx;
+  ctx = null; // nov zvočni sistem, ker se prekinjeni včasih ne zbudi več
+  old.close().catch(() => {});
+  pending ??= openMic().finally(() => { pending = null; });
+}
+function closeMic() {
+  cancelAnimationFrame(mic.raf);
+  mic.src.disconnect(); mic.quiet.disconnect();
+  mic.stream.getTracks().forEach(t => t.stop());
+  mic = null; tracker.reset();
+}
 export function stopMic() {
   wanted = null;
-  if (!mic) return;
-  cancelAnimationFrame(mic.raf);
-  mic.src.disconnect();
-  mic.stream.getTracks().forEach(t => t.stop());
-  mic = null; tracker.reset(); session('playback');
+  if (mic) closeMic();
 }
