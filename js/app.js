@@ -100,7 +100,7 @@ function settings() {
       h('h2', {}, 'Mikrofon'),
       h('div', { class: 'mictest' }, h('button', { class: 'btn primary', onclick: async () => {
         heard.textContent = (await startMic(m => { heard.textContent = noteName(m); })) ? '🎤' : 'Ni dovoljenja';
-        const loop = () => { meter.style.width = `${Math.min(100, tracker.level * 500)}%`; info.textContent = micInfo(); raf = requestAnimationFrame(loop); };
+        const loop = () => { meter.style.width = `${Math.max(0, Math.min(100, 100 + 25 * Math.log10(tracker.level / 0.1 + 1e-9)))}%`; info.textContent = micInfo(); raf = requestAnimationFrame(loop); };
         cancelAnimationFrame(raf); loop();
       } }, 'Preizkusi'), heard, h('div', { class: 'meter' }, meter)), info,
       h('label', {}, 'Občutljivost', h('input', { type: 'range', min: 1, max: 5, value: st.sensitivity, oninput: e => { st.sensitivity = +e.target.value; save(); applySettings(); } })),

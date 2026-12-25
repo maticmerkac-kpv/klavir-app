@@ -35,14 +35,25 @@ export function detectPitch(buf, sr, fMin = 120, fMax = 1150) {
 
 // Iz zaporednih okvirjev naredi dogodke »zaigrana nota«; loči tudi ponovljeno isto noto.
 export class NoteTracker {
-  constructor(threshold = 0.01) { this.threshold = threshold; this.reset(); }
+  constructor(threshold = 0.01) { this.threshold = threshold; this.floor = []; this.reset(); }
+  // iPad da precej tišji zvok kot telefon, zato se prag v tihem prostoru spusti: trikrat nad najtišjim v zadnjih 5 s.
+  gate(level, t) {
+    const f = this.floor;
+    if (level > 1e-6) {
+      if (!f.length || t - f.at(-1).t > 1000 || t < f.at(-1).t) f.push({ t, min: level });
+      else f.at(-1).min = Math.min(f.at(-1).min, level);
+      if (f.length > 5) f.shift();
+    }
+    const quiet = f.length ? Math.min(...f.map(x => x.min)) : Infinity;
+    return Math.min(this.threshold, Math.max(this.threshold / 50, quiet * 3));
+  }
   reset() {
     this.current = null; this.cand = null; this.count = 0;
     this.armed = false; this.lastOnset = -1e9; this.hist = []; this.level = 0;
   }
   process(buf, sr, t) {
     const level = this.level = rms(buf);
-    if (level < this.threshold) {
+    if (level < this.gate(level, t)) {
       this.current = null; this.cand = null; this.count = 0; this.armed = false;
       this.hist = [{ t, level }];
       return null;
@@ -55,7 +66,8 @@ export class NoteTracker {
     }
     if (this.armed && t - this.lastOnset < 50) return null; // v oknu je še prejšnji ton
     const p = detectPitch(buf, sr);
-    if (!p || p.clarity < 0.8) { this.cand = null; this.count = 0; return null; }
+    this.heard = p;
+    if (!p || p.clarity < (level < this.threshold ? 0.9 : 0.8)) { this.cand = null; this.count = 0; return null; }
     if (p.midi === this.cand) this.count++; else { this.cand = p.midi; this.count = 1; }
     if (this.count >= (this.armed ? 2 : 4) && (this.armed || p.midi !== this.current)) {
       this.current = p.midi; this.armed = false;

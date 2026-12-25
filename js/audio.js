@@ -73,8 +73,10 @@ let wanted = null, pending = null, fixes = 0, lastError = '';
 // Kratek opis stanja za Nastavitve: na iPadu drugače ni videti, kje se zatakne.
 export function micInfo() {
   if (!mic) return lastError ? `Mikrofon se ni odprl (${lastError}).` : '';
+  mic.peak = Math.max(tracker.level, (mic.peak || 0) * 0.995);
+  const p = tracker.heard, heard = p ? ` · ${Math.round(p.freq)} Hz (${Math.round(p.clarity * 100)} %)` : '';
   const state = ctx?.state === 'running' ? (mic.silent ? 'povezan, a iz njega ni zvoka' : 'posluša') : `zvok je ustavljen (${ctx?.state})`;
-  return `Mikrofon: ${state} · ${ctx?.sampleRate} Hz${fixes ? ` · ponovni vklopi: ${fixes}` : ''}`;
+  return `Mikrofon: ${state} · ${ctx?.sampleRate} Hz${fixes ? ` · ponovni vklopi: ${fixes}` : ''} · glasnost ${(mic.peak * 1000).toFixed(1)}${heard}`;
 }
 export async function startMic(onNote) {
   wanted = onNote;
@@ -94,10 +96,11 @@ async function openMic() {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   } catch (e) { lastError = e.name; console.warn('Mikrofon ni na voljo:', e.name); session('playback'); return false; }
   if (!wanted) { stream.getTracks().forEach(t => t.stop()); return false; } // otrok je medtem že odšel
-  const c = audio(), src = c.createMediaStreamSource(stream), an = c.createAnalyser(), quiet = c.createGain();
+  const c = audio(), src = c.createMediaStreamSource(stream), an = c.createAnalyser(), quiet = c.createGain(), low = c.createBiquadFilter();
   an.fftSize = 2048;
   quiet.gain.value = 0; // Safari zanesljivo obdeluje le tisto, kar je povezano do izhoda
-  src.connect(an).connect(quiet).connect(c.destination);
+  low.type = 'highpass'; low.frequency.value = 90; // brez bobnenja in brnenja pod najnižjo tipko
+  src.connect(low).connect(an).connect(quiet).connect(c.destination);
   mic = { stream, src, quiet, onNote: wanted, okAt: performance.now(), resumeAt: 0 };
   const buf = new Float32Array(an.fftSize);
   const loop = () => {
